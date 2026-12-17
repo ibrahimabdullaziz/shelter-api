@@ -7,7 +7,7 @@ import {
   verifyRefreshToken,
 } from "../../../common/utils/jwt";
 import { createUser, findByEmail, findById } from "../../users/users.service";
-import { generateOtp, verifyOtp } from "../../otp/otp.service";
+import { generateOtp, getOtpSentAt, verifyOtp } from "../../otp/otp.service";
 import { sendMail } from "../../mail/mail.service";
 import type {
   AuthPrisma,
@@ -94,6 +94,7 @@ export const authServiceDependencies: AuthServiceDependencies = {
     }),
   generateOtp,
   verifyOtp,
+  getOtpSentAt,
   sendMail,
   bcrypt,
   prisma: authPrisma,

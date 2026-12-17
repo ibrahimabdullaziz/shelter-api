@@ -6,6 +6,7 @@ import {
   activateUnitService,
   createUnitService,
   deactivateUnitService,
+  getUnitAvailabilityService,
   listUnitsService,
   softDeleteUnitService,
   updateUnitService,
@@ -90,8 +91,16 @@ describe("units service", () => {
     const findMany = sinon
       .stub(prismaUnit(), "findMany")
       .resolves([unit] as never);
+    sinon.stub(prismaUnit(), "count").resolves(41);
 
-    await listUnitsService({ page: 1, limit: 20 });
+    const result = await listUnitsService({ page: 1, limit: 20 });
+
+    expect(result.meta).to.deep.equal({
+      total: 41,
+      page: 1,
+      limit: 20,
+      totalPages: 3,
+    });
 
     expect(
       findMany.calledWith({
@@ -99,12 +108,14 @@ describe("units service", () => {
         skip: 0,
         take: 20,
         include: { photos: true },
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       }),
     ).to.equal(true);
   });
 
   it("applies city, category, price, and pagination filters", async () => {
     const findMany = sinon.stub(prismaUnit(), "findMany").resolves([] as never);
+    sinon.stub(prismaUnit(), "count").resolves(0);
 
     await listUnitsService({
       cityId: "city-1",
@@ -127,8 +138,50 @@ describe("units service", () => {
         skip: 20,
         take: 10,
         include: { photos: true },
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       }),
     ).to.equal(true);
+  });
+
+  it("returns booked date ranges for a unit", async () => {
+    sinon.stub(prismaUnit(), "findFirst").resolves(unit as never);
+    const ranges = [
+      { checkIn: new Date("2026-10-01"), checkOut: new Date("2026-10-04") },
+    ];
+    const findMany = sinon
+      .stub(unitServiceDependencies.prisma.booking, "findMany")
+      .resolves(ranges);
+    const from = new Date("2026-10-01");
+    const to = new Date("2026-11-01");
+
+    const result = await getUnitAvailabilityService("unit-1", { from, to });
+
+    expect(findMany.firstCall.args[0].where).to.deep.equal({
+      unitId: "unit-1",
+      status: { in: ["PENDING", "CONFIRMED"] },
+      checkIn: { lt: to },
+      checkOut: { gt: from },
+    });
+    expect(result).to.deep.equal({
+      unitId: "unit-1",
+      from,
+      to,
+      bookedRanges: ranges,
+    });
+  });
+
+  it("rejects availability ranges longer than a year", async () => {
+    sinon.stub(prismaUnit(), "findFirst").resolves(unit as never);
+
+    try {
+      await getUnitAvailabilityService("unit-1", {
+        from: new Date("2026-01-01"),
+        to: new Date("2028-01-01"),
+      });
+      expect.fail("getUnitAvailabilityService should reject");
+    } catch (error) {
+      expect(error).to.have.property("statusCode", 400);
+    }
   });
 
   for (const [name, service] of [

@@ -42,6 +42,27 @@ async function issueTokens(user: { id: string; role: string }) {
   return { accessToken, refreshToken };
 }
 
+export const RESEND_COOLDOWN_SECONDS = 60;
+
+const codeEmailHtml = (code: string) => `
+ <div style="font-family: sans-serif; max-width: 400px; padding: 20px; border: 1px solid #eee; border-radius: 8px;">
+  <h2 style="color: #333;">Shelter</h2>
+  <p style="color: #555;">Your email verification code is:</p>
+  <h1 style="color: #4F46E5; letter-spacing: 5px;">${code}</h1>
+  <p style="color: #999; font-size: 12px;">This code expires in 10 minutes.</p>
+ </div>
+  `;
+
+async function sendVerificationCode(email: string) {
+  const otp = await authServiceDependencies.generateOtp(email, "VERIFY_EMAIL");
+
+  await authServiceDependencies.sendMail({
+    to: email,
+    subject: "Verify your email",
+    html: codeEmailHtml(otp),
+  });
+}
+
 export async function registerService(data: RegisterDto): Promise<boolean> {
   let user;
 
@@ -59,27 +80,67 @@ export async function registerService(data: RegisterDto): Promise<boolean> {
     throw new ApiError(500, "Server Error While Creation Operation");
   }
 
-  const otp = await authServiceDependencies.generateOtp(
-    user.email,
-    "VERIFY_EMAIL",
-  );
-
-  const html = `
- <div style="font-family: sans-serif; max-width: 400px; padding: 20px; border: 1px solid #eee; border-radius: 8px;">
-  <h2 style="color: #333;">Shelter</h2>
-  <p style="color: #555;">Your email verification code is:</p>
-  <h1 style="color: #4F46E5; letter-spacing: 5px;">${otp}</h1>
-  <p style="color: #999; font-size: 12px;">This code expires in 10 minutes.</p>
- </div>
-  `;
-
-  await authServiceDependencies.sendMail({
-    to: user.email,
-    subject: "Verify your email",
-    html,
-  });
+  await sendVerificationCode(user.email);
 
   return true;
+}
+
+/**
+ * Sends a fresh verification code if the email belongs to an unverified
+ * account and the last code is at least RESEND_COOLDOWN_SECONDS old.
+ * Otherwise does nothing, so the response never reveals whether the
+ * account exists.
+ */
+export async function resendVerificationService(email: string) {
+  const user = await authServiceDependencies.findByEmail(email);
+
+  if (user && !user.isVerified) {
+    const sentAt = await authServiceDependencies.getOtpSentAt(
+      email,
+      "VERIFY_EMAIL",
+    );
+    const cooledDown =
+      !sentAt ||
+      Date.now() - sentAt.getTime() >= RESEND_COOLDOWN_SECONDS * 1000;
+
+    if (cooledDown) {
+      await sendVerificationCode(user.email);
+    }
+  }
+
+  return { retryAfterSeconds: RESEND_COOLDOWN_SECONDS };
+}
+
+/**
+ * Turns a guest account into a host account. Role lives in the JWT, so new
+ * tokens are returned and the client must replace the ones it holds.
+ */
+export async function becomeHostService(userId: string) {
+  const user = await authServiceDependencies.findById(userId);
+
+  if (!user) {
+    throw new ApiError(404, "User not found");
+  }
+
+  if (user.role === "ADMIN") {
+    throw new ApiError(400, "Admin accounts can't become hosts");
+  }
+
+  const hostUser =
+    user.role === "HOST"
+      ? user
+      : await authServiceDependencies.prisma.user.update({
+          where: { id: userId },
+          data: { role: "HOST" },
+        });
+
+  if (!hostUser) {
+    throw new ApiError(500, "Failed to update user role");
+  }
+
+  const { accessToken, refreshToken } = await issueTokens(hostUser);
+
+  return { accessToken, refreshToken, user: toPublicUser(hostUser) };
 }
 export async function loginService(email: string, password: string) {
   const user = await authServiceDependencies.findByEmail(email);
@@ -177,19 +238,10 @@ export async function forgotPasswordService(email: string) {
     "RESET_PASSWORD",
   );
 
-  const html = `
- <div style="font-family: sans-serif; max-width: 400px; padding: 20px; border: 1px solid #eee; border-radius: 8px;">
-  <h2 style="color: #333;">Shelter</h2>
-  <p style="color: #555;">Your email verification code is:</p>
-  <h1 style="color: #4F46E5; letter-spacing: 5px;">${otpCode}</h1>
-  <p style="color: #999; font-size: 12px;">This code expires in 10 minutes.</p>
- </div>
-  `;
-
   await authServiceDependencies.sendMail({
     to: user.email,
     subject: "Reset Password",
-    html: html,
+    html: codeEmailHtml(otpCode),
   });
 }
 
@@ -221,6 +273,8 @@ export async function resetPasswordService(
 
 export const authServices = {
   registerService,
+  resendVerificationService,
+  becomeHostService,
   loginService,
   refreshService,
   logoutService,

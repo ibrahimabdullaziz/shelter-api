@@ -123,6 +123,7 @@ model Booking {
   guest User @relation(fields: [guestId],references: [id])
   checkIn DateTime
   checkOut DateTime
+  guests Int @default(1)
   totalPrice Decimal
   status BookingStatus @default(PENDING)
   createdAt  DateTime @default(now())

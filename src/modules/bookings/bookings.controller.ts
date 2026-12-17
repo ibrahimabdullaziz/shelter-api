@@ -12,6 +12,15 @@ const extractUserId = (req: Request) => {
   return req.user.id;
 };
 
+const parseGuests = (value: unknown) => {
+  if (value === undefined || value === null) return undefined;
+  const guests = Number(value);
+  if (!Number.isInteger(guests) || guests < 1) {
+    throw new ApiError(400, "guests must be a positive whole number");
+  }
+  return guests;
+};
+
 const extractBookingId = (req: Request) => {
   const id = req.params.id;
   if (!id || typeof id !== "string")
@@ -33,6 +42,7 @@ export const createBooking = asyncHandler(
       unitId,
       new Date(checkIn),
       new Date(checkOut),
+      parseGuests(req.body.guests),
     );
 
     req.log?.info(
@@ -63,6 +73,7 @@ export const updateBooking = asyncHandler(
       bookingId,
       guestId,
       [new Date(checkIn), new Date(checkOut)],
+      parseGuests(req.body.guests),
     );
 
     req.log?.info(
@@ -143,6 +154,29 @@ export const rejectBooking = asyncHandler(
     res.status(200).json({
       status: 200,
       message: "booking rejected successfully",
+      data: booking,
+    });
+  },
+);
+
+export const completeBooking = asyncHandler(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const hostId = extractUserId(req);
+    const bookingId = extractBookingId(req);
+
+    const booking = await bookingServices.completeBookingService(
+      bookingId,
+      hostId,
+    );
+
+    req.log?.info(
+      { userId: hostId, unitId: booking.unitId, bookingId: booking.id },
+      "Booking completed",
+    );
+
+    res.status(200).json({
+      status: 200,
+      message: "booking completed successfully",
       data: booking,
     });
   },

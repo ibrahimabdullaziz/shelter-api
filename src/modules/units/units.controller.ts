@@ -2,7 +2,10 @@ import { Request, Response, NextFunction } from "express";
 import asyncHandler from "../../common/utils/asyncHandler";
 import ApiError from "../../common/utils/ApiError";
 import { unitServices } from "./units.service";
-import { listUnitsQuerySchema } from "./units.validation";
+import {
+  availabilityQuerySchema,
+  listUnitsQuerySchema,
+} from "./units.validation";
 
 const typesChecking = (req: Request) => {
   const userId = req.user?.id;
@@ -82,12 +85,13 @@ export const listUnits = asyncHandler(
 
     const filters = result.data;
 
-    const units = await unitServices.listUnitsService(filters);
+    const { units, meta } = await unitServices.listUnitsService(filters);
 
     return res.status(200).json({
       status: 200,
       message: "units listed successfully",
       data: units,
+      meta,
     });
   },
 );
@@ -105,6 +109,34 @@ export const getUnitById = asyncHandler(
       status: 200,
       message: "units fetched successfully",
       data: unit,
+    });
+  },
+);
+
+export const getUnitAvailability = asyncHandler(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const id = req.params?.id;
+    if (!id || Array.isArray(id)) {
+      throw new ApiError(400, "unit ID is required");
+    }
+
+    const result = availabilityQuerySchema.safeParse(req.query);
+    if (!result.success) {
+      throw new ApiError(
+        400,
+        result.error.issues[0]?.message || "Invalid query parameters",
+      );
+    }
+
+    const availability = await unitServices.getUnitAvailabilityService(
+      id,
+      result.data,
+    );
+
+    return res.status(200).json({
+      status: 200,
+      message: "unit availability fetched successfully",
+      data: availability,
     });
   },
 );

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import ApiError from "../../common/utils/ApiError";
 import {
+  availabilityQueryDto,
   listUnitsQueryDto,
   updateUnitsDto,
   unitsDto,
@@ -82,14 +83,77 @@ export async function listUnitsService(filters: listUnitsQueryDto) {
     where.pricePerNight = priceFilter;
   }
 
-  const listedUnits = await unitServiceDependencies.prisma.unit.findMany({
-    where,
-    skip: (page - 1) * limit,
-    take: limit,
-    include: { photos: true },
+  const [listedUnits, total] = await Promise.all([
+    unitServiceDependencies.prisma.unit.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      include: { photos: true },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    }),
+    unitServiceDependencies.prisma.unit.count({ where }),
+  ]);
+
+  return {
+    units: listedUnits,
+    meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+  };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_AVAILABILITY_DAYS = 366;
+
+/**
+ * Date ranges in [from, to) that are taken by pending or confirmed bookings.
+ * Every night outside these ranges is free. Ranges are half-open: a range's
+ * checkOut day is free to check in on.
+ */
+export async function getUnitAvailabilityService(
+  unitId: string,
+  query: availabilityQueryDto,
+) {
+  const unit = await unitServiceDependencies.prisma.unit.findFirst({
+    where: { id: unitId, deletedAt: null, isActive: true },
   });
 
-  return listedUnits;
+  if (!unit) {
+    throw new ApiError(404, "this unit is not found");
+  }
+
+  const from = query.from ?? new Date(new Date().toISOString().slice(0, 10));
+  const to = query.to ?? new Date(from.getTime() + 365 * DAY_MS);
+
+  if (to <= from) {
+    throw new ApiError(400, "to must be after from");
+  }
+
+  if (to.getTime() - from.getTime() > MAX_AVAILABILITY_DAYS * DAY_MS) {
+    throw new ApiError(
+      400,
+      `The date range can be at most ${MAX_AVAILABILITY_DAYS} days`,
+    );
+  }
+
+  const bookings = await unitServiceDependencies.prisma.booking.findMany({
+    where: {
+      unitId,
+      status: { in: ["PENDING", "CONFIRMED"] },
+      checkIn: { lt: to },
+      checkOut: { gt: from },
+    },
+    select: { checkIn: true, checkOut: true },
+    orderBy: { checkIn: "asc" },
+  });
+
+  return {
+    unitId,
+    from,
+    to,
+    bookedRanges: bookings.map((b) => ({
+      checkIn: b.checkIn,
+      checkOut: b.checkOut,
+    })),
+  };
 }
 
 export async function getUnitByIdService(id: string) {
@@ -169,6 +233,7 @@ export const unitServices = {
   updateUnitService,
   listUnitsService,
   getUnitByIdService,
+  getUnitAvailabilityService,
   listMyUnitsService,
   activateUnitService,
   softDeleteUnitService,

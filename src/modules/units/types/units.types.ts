@@ -17,5 +17,11 @@ export type UnitPrisma = {
     findFirst: (
       args: Prisma.UnitFindFirstArgs,
     ) => Promise<Prisma.UnitGetPayload<{}> | null>;
+    count: (args: Prisma.UnitCountArgs) => Promise<number>;
+  };
+  booking: {
+    findMany: (
+      args: Prisma.BookingFindManyArgs,
+    ) => Promise<{ checkIn: Date; checkOut: Date }[]>;
   };
 };

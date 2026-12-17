@@ -13,6 +13,7 @@ const bookingPrisma: BookingPrisma = {
     create: (args) => prisma.booking.create(args) as never,
     update: (args) => prisma.booking.update(args) as never,
     findMany: (args) => prisma.booking.findMany(args) as never,
+    updateMany: (args) => prisma.booking.updateMany(args),
   },
   $transaction: (callback) =>
     prisma.$transaction((transaction) =>

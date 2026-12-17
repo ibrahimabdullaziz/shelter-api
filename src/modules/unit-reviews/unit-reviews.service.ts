@@ -12,12 +12,17 @@ export async function createReviewService(
     where: {
       guestId: guestId,
       unitId: unitId,
-      status: "COMPLETED",
+      OR: [
+        { status: "COMPLETED" },
+        // A confirmed stay counts once check-out has passed, even if no
+        // listing has swept it to COMPLETED yet.
+        { status: "CONFIRMED", checkOut: { lte: new Date() } },
+      ],
     },
   });
 
   if (!booking) {
-    throw new ApiError(403, "You can`t access this booking");
+    throw new ApiError(403, "You can only review a unit after a completed stay");
   }
 
   const review = await reviewServiceDependencies.prisma.unitReview.create({
@@ -39,7 +44,10 @@ export async function createReviewService(
 export async function getUnitReviewsService(unitId: string) {
   const reviews = await reviewServiceDependencies.prisma.unitReview.findMany({
     where: { unitId: unitId },
-    include: { unit: true },
+    include: {
+      guest: { select: { id: true, firstName: true, lastName: true } },
+    },
+    orderBy: { createdAt: "desc" },
   });
 
   const avgRating = await reviewServiceDependencies.prisma.unitReview.aggregate(

@@ -9,6 +9,10 @@ const unitPrisma: UnitPrisma = {
     update: (args) => prisma.unit.update(args),
     findMany: (args) => prisma.unit.findMany(args),
     findFirst: (args) => prisma.unit.findFirst(args),
+    count: (args) => prisma.unit.count(args as never),
+  },
+  booking: {
+    findMany: (args) => prisma.booking.findMany(args) as never,
   },
 };
 

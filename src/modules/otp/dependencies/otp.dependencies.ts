@@ -6,6 +6,7 @@ export const otpServiceDependencies: any = {
     otp: {
       upsert: (args: any) => prisma.otp.upsert(args),
       updateMany: (args: any) => prisma.otp.updateMany(args),
+      findUnique: (args: any) => prisma.otp.findUnique(args),
     },
   },
   now: () => new Date(),

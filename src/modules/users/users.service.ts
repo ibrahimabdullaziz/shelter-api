@@ -8,12 +8,19 @@ export const createUser = async (data: {
   password: string;
   firstName: string;
   lastName: string;
+  role?: "GUEST" | "HOST" | undefined;
 }) => {
   const hashedPassword = await bcrypt.hash(data.password, 10);
 
   try {
     return await prisma.user.create({
-      data: { ...data, password: hashedPassword },
+      data: {
+        email: data.email,
+        firstName: data.firstName,
+        lastName: data.lastName,
+        password: hashedPassword,
+        role: data.role ?? "GUEST",
+      },
     });
   } catch (error) {
     if (

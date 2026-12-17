@@ -6,6 +6,8 @@ export type BookingPrisma = {
       args: Prisma.UnitFindUniqueArgs,
     ) => Promise<{
       pricePerNight: number | string;
+      maxGuests?: number;
+      ownerId?: string;
       isActive: boolean;
       deletedAt: Date | null;
     } | null>;
@@ -19,6 +21,9 @@ export type BookingPrisma = {
     findMany: (
       args: Prisma.BookingFindManyArgs,
     ) => Promise<Record<string, any>[]>;
+    updateMany: (
+      args: Prisma.BookingUpdateManyArgs,
+    ) => Promise<{ count: number }>;
   };
   $transaction: <T>(
     callback: (transaction: BookingTransaction) => Promise<T>,

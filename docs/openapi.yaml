@@ -135,6 +135,11 @@ components:
         lastName:
           type: string
           example: Doe
+        role:
+          type: string
+          enum: [GUEST, HOST]
+          default: GUEST
+          description: Account type to create. ADMIN cannot be chosen.
 
     LoginRequest:
       type: object
@@ -381,6 +386,10 @@ components:
         checkOut:
           type: string
           format: date
+        guests:
+          type: integer
+          minimum: 1
+          example: 2
         totalPrice:
           type: number
           format: float
@@ -389,6 +398,23 @@ components:
           type: string
           enum: [PENDING, CONFIRMED, REJECTED, CANCELLED, COMPLETED]
           example: PENDING
+          description: >
+            CONFIRMED bookings become COMPLETED once check-out has passed
+            (applied when bookings are listed), or earlier when the host
+            calls the complete endpoint.
+        guest:
+          type: object
+          description: Only present in GET /api/bookings/host.
+          properties:
+            id:
+              type: string
+              format: uuid
+            firstName:
+              type: string
+              example: Jane
+            lastName:
+              type: string
+              example: Doe
 
     Review:
       type: object
@@ -415,6 +441,19 @@ components:
         comment:
           type: string
           example: Great stay and very clean apartment.
+        guest:
+          type: object
+          description: The reviewer.
+          properties:
+            id:
+              type: string
+              format: uuid
+            firstName:
+              type: string
+              example: Jane
+            lastName:
+              type: string
+              example: Doe
 
     Favorite:
       type: object
@@ -485,6 +524,89 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "500":
           $ref: "#/components/responses/InternalServerError"
+  /api/auth/resend-verification:
+    post:
+      tags: [Auth]
+      summary: Resend the email verification code
+      description: >
+        Sends a new code if the email belongs to an unverified account and the
+        previous code is at least 60 seconds old. The response is the same
+        either way, so it never reveals whether the account exists.
+      operationId: resendVerification
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: guest@example.com
+      responses:
+        "202":
+          description: Request accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    example: 202
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      retryAfterSeconds:
+                        type: integer
+                        example: 60
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/auth/become-host:
+    post:
+      tags: [Auth]
+      summary: Upgrade the current account to a host
+      description: >
+        Sets the user's role to HOST. The role is stored in the JWT, so the
+        response carries new tokens; the client must replace the ones it holds.
+        Hosts keep every guest ability (booking, reviewing, favorites).
+      operationId: becomeHost
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The user is now a host
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    example: 200
+                  message:
+                    type: string
+                    example: You are now a host
+                  data:
+                    type: object
+                    properties:
+                      accessToken:
+                        type: string
+                      refreshToken:
+                        type: string
+                      user:
+                        $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/auth/login:
     post:
       tags: [Auth]
@@ -957,6 +1079,21 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Unit"
+                  meta:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                        example: 41
+                      page:
+                        type: integer
+                        example: 1
+                      limit:
+                        type: integer
+                        example: 20
+                      totalPages:
+                        type: integer
+                        example: 3
         "400":
           $ref: "#/components/responses/BadRequest"
     post:
@@ -1099,6 +1236,77 @@ paths:
       responses:
         "200":
           description: Unit deleted successfully
+
+  /api/units/{id}/availability:
+    get:
+      tags: [Units]
+      summary: Get booked date ranges for a unit
+      description: >
+        Returns the ranges taken by pending or confirmed bookings between
+        from and to. Every night outside these ranges is free. Ranges are
+        half-open, so a range's checkOut date can be a new booking's checkIn.
+      operationId: getUnitAvailability
+      security: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: from
+          description: Defaults to today (UTC).
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: to
+          description: Defaults to 365 days after from. At most 366 days after from.
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Availability returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    example: 200
+                  message:
+                    type: string
+                    example: unit availability fetched successfully
+                  data:
+                    type: object
+                    properties:
+                      unitId:
+                        type: string
+                        format: uuid
+                      from:
+                        type: string
+                        format: date-time
+                      to:
+                        type: string
+                        format: date-time
+                      bookedRanges:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            checkIn:
+                              type: string
+                              format: date-time
+                            checkOut:
+                              type: string
+                              format: date-time
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/units/{id}/activate:
     patch:
@@ -1248,6 +1456,12 @@ paths:
                   type: string
                   format: date
                   example: "2026-10-15"
+                guests:
+                  type: integer
+                  minimum: 1
+                  default: 1
+                  description: Must not exceed the unit's maxGuests.
+                  example: 2
       responses:
         "201":
           description: Booking created successfully
@@ -1299,6 +1513,10 @@ paths:
                   type: string
                   format: date
                   example: "2026-10-16"
+                guests:
+                  type: integer
+                  minimum: 1
+                  description: Optional. Keeps the current count when omitted.
       responses:
         "200":
           description: Booking updated successfully
@@ -1422,6 +1640,46 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/bookings/{id}/complete:
+    patch:
+      tags: [Bookings]
+      summary: Mark a confirmed booking as completed (host)
+      description: >
+        Only for CONFIRMED bookings whose check-out has passed. Bookings also
+        complete on their own once check-out passes, so this is optional.
+      operationId: completeBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Booking completed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    example: 200
+                  message:
+                    type: string
+                    example: booking completed successfully
+                  data:
+                    $ref: "#/components/schemas/Booking"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
 
   /api/bookings/mine:
     get:

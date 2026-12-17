@@ -120,12 +120,13 @@ describe("units integration", function () {
       const deletedUnit = await softDeleteUnitService(units[1].id, user.id);
       expect(deletedUnit.deletedAt).to.not.equal(null);
 
-      const activeUnits = await listUnitsService({
+      const { units: activeUnits, meta } = await listUnitsService({
         cityId: city.id,
         categoryId: category.id,
         page: 1,
         limit: 20,
       });
+      expect(meta.total).to.equal(1);
 
       expect(activeUnits.map(({ id }) => id)).to.deep.equal([units[0].id]);
 
@@ -178,7 +179,7 @@ describe("units integration", function () {
     });
 
     try {
-      const filteredUnits = await listUnitsService({
+      const { units: filteredUnits } = await listUnitsService({
         cityId: city.id,
         categoryId: category.id,
         minPrice: 150,
@@ -195,13 +196,19 @@ describe("units integration", function () {
         true,
       );
 
-      const firstPage = await listUnitsService({
+      const { units: firstPage, meta: firstMeta } = await listUnitsService({
         cityId: city.id,
         categoryId: category.id,
         page: 1,
         limit: 2,
       });
-      const secondPage = await listUnitsService({
+      expect(firstMeta).to.deep.equal({
+        total: 3,
+        page: 1,
+        limit: 2,
+        totalPages: 2,
+      });
+      const { units: secondPage } = await listUnitsService({
         cityId: city.id,
         categoryId: category.id,
         page: 2,

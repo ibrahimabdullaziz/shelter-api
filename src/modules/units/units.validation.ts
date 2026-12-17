@@ -25,3 +25,14 @@ export const listUnitsQuerySchema = z.object({
 });
 
 export type listUnitsQueryDto = z.infer<typeof listUnitsQuerySchema>;
+
+export const availabilityQuerySchema = z
+  .object({
+    from: z.coerce.date().optional(),
+    to: z.coerce.date().optional(),
+  })
+  .refine((q) => !q.from || !q.to || q.to > q.from, {
+    message: "to must be after from",
+  });
+
+export type availabilityQueryDto = z.infer<typeof availabilityQuerySchema>;

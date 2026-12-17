@@ -37,8 +37,21 @@ async function isUnitAvailable(
   return !bookedUnit;
 }
 
-async function calculatePrice(unitId: string, checkIn: Date, checkOut: Date) {
+function validateGuests(guests: number) {
+  if (!Number.isInteger(guests) || guests < 1) {
+    throw new ApiError(400, "guests must be a positive whole number");
+  }
+}
+
+async function calculatePrice(
+  unitId: string,
+  checkIn: Date,
+  checkOut: Date,
+  guests: number,
+  guestId: string,
+) {
   validateDates(checkIn, checkOut);
+  validateGuests(guests);
   const unit = await prisma.unit.findUnique({ where: { id: unitId } });
 
   if (!unit) {
@@ -49,11 +62,30 @@ async function calculatePrice(unitId: string, checkIn: Date, checkOut: Date) {
     throw new ApiError(404, "Unit is not available");
   }
 
+  if (unit.ownerId !== undefined && unit.ownerId === guestId) {
+    throw new ApiError(400, "You can't book your own unit");
+  }
+
+  if (unit.maxGuests !== undefined && guests > unit.maxGuests) {
+    throw new ApiError(
+      400,
+      `This unit allows at most ${unit.maxGuests} guests`,
+    );
+  }
+
   const numberOfNights: number =
     (checkOut.getTime() - checkIn.getTime()) / (1000 * 60 * 60 * 24);
 
   return numberOfNights * Number(unit.pricePerNight);
 }
+
+// Statuses a host may move a booking from, for each target status.
+const allowedHostTransitions: Partial<Record<BookingStatus, BookingStatus[]>> =
+  {
+    CONFIRMED: ["PENDING"],
+    REJECTED: ["PENDING"],
+    COMPLETED: ["CONFIRMED"],
+  };
 
 async function checkHost(
   bookingId: string,
@@ -79,6 +111,18 @@ async function checkHost(
     throw new ApiError(403, "You are not authorized to access this unit!");
   }
 
+  const allowedFrom = allowedHostTransitions[status] ?? [];
+  if (!allowedFrom.includes(booking.status)) {
+    throw new ApiError(
+      409,
+      `A ${String(booking.status).toLowerCase()} booking can't be marked ${status.toLowerCase()}`,
+    );
+  }
+
+  if (status === "COMPLETED" && new Date(booking.checkOut) > new Date()) {
+    throw new ApiError(409, "A booking can only be completed after check-out");
+  }
+
   const updatedBooking = await prisma.booking.update({
     where: { id: bookingId },
     data: { status: status },
@@ -92,9 +136,16 @@ export async function createBookingService(
   unitId: string,
   checkIn: Date,
   checkOut: Date,
+  guests = 1,
 ) {
   validateDates(checkIn, checkOut);
-  const totalPrice = await calculatePrice(unitId, checkIn, checkOut);
+  const totalPrice = await calculatePrice(
+    unitId,
+    checkIn,
+    checkOut,
+    guests,
+    guestId,
+  );
   if (isNaN(totalPrice) || totalPrice <= 0) {
     throw new ApiError(400, "Invalid pricing for the selected dates");
   }
@@ -119,6 +170,7 @@ export async function createBookingService(
         guestId,
         checkIn,
         checkOut,
+        guests,
         totalPrice,
         status: "PENDING",
       },
@@ -132,6 +184,7 @@ export async function updateBookingService(
   bookingId: string,
   guestId: string,
   newDates: Date[],
+  guests?: number,
 ) {
   const checkIn = newDates[0];
   const checkOut = newDates[1];
@@ -152,8 +205,15 @@ export async function updateBookingService(
   }
 
   const { unitId } = existingBooking;
+  const nextGuests = guests ?? existingBooking.guests ?? 1;
 
-  const totalPrice = await calculatePrice(unitId, checkIn, checkOut);
+  const totalPrice = await calculatePrice(
+    unitId,
+    checkIn,
+    checkOut,
+    nextGuests,
+    guestId,
+  );
   if (isNaN(totalPrice) || totalPrice <= 0) {
     throw new ApiError(400, "Invalid pricing for the selected dates");
   }
@@ -180,7 +240,7 @@ export async function updateBookingService(
 
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
-      data: { checkIn, checkOut },
+      data: { checkIn, checkOut, guests: nextGuests, totalPrice },
     });
 
     return updatedBooking;
@@ -221,7 +281,30 @@ export async function rejectBookingService(bookingId: string, hostId: string) {
   return checkHost(bookingId, hostId, "REJECTED");
 }
 
+export async function completeBookingService(
+  bookingId: string,
+  hostId: string,
+) {
+  return checkHost(bookingId, hostId, "COMPLETED");
+}
+
+/**
+ * Marks confirmed bookings whose check-out has passed as COMPLETED.
+ * Runs before bookings are listed, so stays finish on their own without a
+ * scheduled job; hosts can also complete one early via completeBookingService.
+ */
+export async function completeFinishedBookings(
+  where: Prisma.BookingWhereInput = {},
+) {
+  const result = await prisma.booking.updateMany({
+    where: { ...where, status: "CONFIRMED", checkOut: { lte: new Date() } },
+    data: { status: "COMPLETED" },
+  });
+  return result.count;
+}
+
 export async function getGuestBookingsService(guestId: string) {
+  await completeFinishedBookings({ guestId });
   return await prisma.booking.findMany({
     where: { guestId },
     include: {
@@ -245,9 +328,17 @@ export async function getGuestBookingsService(guestId: string) {
 }
 
 export async function getHostBookingsService(hostId: string) {
+  await completeFinishedBookings({ unit: { ownerId: hostId } });
   return await prisma.booking.findMany({
     where: { unit: { ownerId: hostId } },
     include: {
+      guest: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+        },
+      },
       unit: {
         select: {
           id: true,
@@ -273,6 +364,8 @@ export const bookingServices = {
   cancelBookingService,
   confirmBookingService,
   rejectBookingService,
+  completeBookingService,
+  completeFinishedBookings,
   getGuestBookingsService,
   getHostBookingsService,
 };

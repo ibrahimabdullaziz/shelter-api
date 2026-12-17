@@ -11,7 +11,12 @@ const unitFavoriteRoutes = express.Router({ mergeParams: true });
 const unitFavoriteGetRoutes = express.Router({ mergeParams: true });
 
 unitFavoriteGetRoutes.get("/", authGuard, listFavorites);
-unitFavoriteRoutes.post("/", authGuard, roleGuard("GUEST"), addFavorite);
-unitFavoriteRoutes.delete("/", authGuard, roleGuard("GUEST"), removeFavorite);
+unitFavoriteRoutes.post("/", authGuard, roleGuard("GUEST", "HOST"), addFavorite);
+unitFavoriteRoutes.delete(
+  "/",
+  authGuard,
+  roleGuard("GUEST", "HOST"),
+  removeFavorite,
+);
 
 export { unitFavoriteRoutes, unitFavoriteGetRoutes };

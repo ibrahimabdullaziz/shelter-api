@@ -4,17 +4,20 @@ import {
   registerSchema,
   resetPasswordSchema,
   refreshTokenSchema,
+  resendVerificationSchema,
   verifyEmailSchema,
 } from "./auth.validation";
 import express from "express";
 import { validate } from "../../common/middleware/validate";
 import {
+  becomeHost,
   forgotPassword,
   getMe,
   login,
   logout,
   refresh,
   register,
+  resendVerification,
   resetPassword,
   verifyEmail,
 } from "./auth.controller";
@@ -29,6 +32,12 @@ authRoutes.post("/logout", validate(refreshTokenSchema), logout);
 authRoutes.get("/me", authGuard, getMe);
 
 authRoutes.post("/verify-email", validate(verifyEmailSchema), verifyEmail);
+authRoutes.post(
+  "/resend-verification",
+  validate(resendVerificationSchema),
+  resendVerification,
+);
+authRoutes.post("/become-host", authGuard, becomeHost);
 
 authRoutes.post(
   "/forgot-password",

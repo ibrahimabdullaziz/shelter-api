@@ -1,16 +1,18 @@
 import { Request, Response } from "express";
 import asyncHandler from "../../common/utils/asyncHandler";
+import ApiError from "../../common/utils/ApiError";
 import { authServices } from "./auth.service";
 import { usersRegisteredTotal } from "../../config/metrics";
 
 export const register = asyncHandler(async (req: Request, res: Response) => {
-  const { email, password, firstName, lastName } = req.body;
+  const { email, password, firstName, lastName, role } = req.body;
 
   const created = await authServices.registerService({
     email,
     password,
     firstName,
     lastName,
+    ...(role && { role }),
   });
 
   if (created) {
@@ -24,6 +26,34 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
     message: "If the address can be registered, check your email for next steps.",
   });
 });
+
+export const resendVerification = asyncHandler(
+  async (req: Request, res: Response) => {
+    const data = await authServices.resendVerificationService(req.body.email);
+
+    return res.status(202).json({
+      status: 202,
+      message:
+        "If the address has an unverified account, a new code has been sent.",
+      data,
+    });
+  },
+);
+
+export const becomeHost = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user?.id) {
+    throw new ApiError(401, "User ID is required");
+  }
+
+  const data = await authServices.becomeHostService(req.user.id);
+
+  req.log?.info({ userId: data.user.id }, "User became a host");
+
+  return res
+    .status(200)
+    .json({ status: 200, message: "You are now a host", data });
+});
+
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const { email, password } = req.body;
 

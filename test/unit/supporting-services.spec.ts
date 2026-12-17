@@ -158,11 +158,11 @@ describe("supporting services", () => {
 
       const result = await createReviewService("guest-1", "unit-1", 5, "Great");
 
-      expect(
-        findFirst.calledWith({
-          where: { guestId: "guest-1", unitId: "unit-1", status: "COMPLETED" },
-        }),
-      ).to.equal(true);
+      const where = findFirst.firstCall.args[0].where;
+      expect(where).to.include({ guestId: "guest-1", unitId: "unit-1" });
+      expect(where.OR[0]).to.deep.equal({ status: "COMPLETED" });
+      expect(where.OR[1].status).to.equal("CONFIRMED");
+      expect(where.OR[1].checkOut.lte).to.be.instanceOf(Date);
       expect(
         create.calledWith({
           data: {
@@ -199,7 +199,10 @@ describe("supporting services", () => {
       expect(
         findMany.calledWith({
           where: { unitId: "unit-1" },
-          include: { unit: true },
+          include: {
+            guest: { select: { id: true, firstName: true, lastName: true } },
+          },
+          orderBy: { createdAt: "desc" },
         }),
       ).to.equal(true);
       expect(

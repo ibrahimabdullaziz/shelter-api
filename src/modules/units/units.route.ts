@@ -8,6 +8,7 @@ import {
   activateUnit,
   createUnit,
   deactivateUnit,
+  getUnitAvailability,
   getUnitById,
   listMyUnits,
   listUnits,
@@ -35,6 +36,7 @@ unitsRoutes.patch(
 
 unitsRoutes.get("/", listUnits);
 unitsRoutes.get("/mine", authGuard, roleGuard("HOST"), listMyUnits);
+unitsRoutes.get("/:id/availability", getUnitAvailability);
 unitsRoutes.get("/:id", getUnitById);
 unitsRoutes.patch("/:id/activate", authGuard, roleGuard("HOST"), activateUnit);
 unitsRoutes.patch(

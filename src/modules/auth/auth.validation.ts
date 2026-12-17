@@ -9,6 +9,12 @@ export const registerSchema = z.object({
   password: z.string().min(8, "Password must be at least 8 characters"),
   firstName: z.string().nonempty(),
   lastName: z.string().nonempty(),
+  // ADMIN can never be chosen at sign-up.
+  role: z.enum(["GUEST", "HOST"]).optional(),
+});
+
+export const resendVerificationSchema = z.object({
+  email: z.string().email(),
 });
 
 export const verifyEmailSchema = z.object({

@@ -85,9 +85,10 @@ describe("units controller", () => {
 
   it("lists units with parsed query defaults", async () => {
     const units = [{ id: "unit-1" }];
+    const meta = { total: 1, page: 1, limit: 20, totalPages: 1 };
     const service = sinon
       .stub(unitServices, "listUnitsService")
-      .resolves(units as never);
+      .resolves({ units, meta } as never);
     const result = response();
 
     listUnits(request({}, {}, undefined, { minPrice: "20" }), result, next());
@@ -100,6 +101,7 @@ describe("units controller", () => {
       status: 200,
       message: "units listed successfully",
       data: units,
+      meta,
     });
   });
 

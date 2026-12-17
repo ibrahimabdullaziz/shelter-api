@@ -4,7 +4,10 @@ import sinon from "sinon";
 import {
   bookingServiceDependencies,
   cancelBookingService,
+  completeBookingService,
+  completeFinishedBookings,
   confirmBookingService,
+  getHostBookingsService,
   createBookingService,
   rejectBookingService,
   updateBookingService,
@@ -258,7 +261,7 @@ describe("bookings service", () => {
     it(`allows the unit host to ${name} a booking`, async () => {
       sinon
         .stub(prisma.booking, "findFirst")
-        .resolves({ unit: { ownerId: "host-1" } });
+        .resolves({ status: "PENDING", unit: { ownerId: "host-1" } });
       const update = sinon.stub(prisma.booking, "update").resolves(booking);
 
       await service("booking-1", "host-1");
@@ -281,6 +284,140 @@ describe("bookings service", () => {
       }
     });
   }
+
+  for (const [name, service] of [
+    ["confirm", confirmBookingService],
+    ["reject", rejectBookingService],
+  ] as const) {
+    it(`refuses to ${name} a booking that is no longer pending`, async () => {
+      sinon
+        .stub(prisma.booking, "findFirst")
+        .resolves({ status: "CANCELLED", unit: { ownerId: "host-1" } });
+      const update = sinon.stub(prisma.booking, "update");
+
+      try {
+        await service("booking-1", "host-1");
+        expect.fail(`${name}BookingService should reject`);
+      } catch (error) {
+        expect(error).to.have.property("statusCode", 409);
+      }
+      expect(update.called).to.equal(false);
+    });
+  }
+
+  it("lets the host complete a confirmed booking after check-out", async () => {
+    sinon.stub(prisma.booking, "findFirst").resolves({
+      status: "CONFIRMED",
+      checkOut: new Date(Date.now() - 1000),
+      unit: { ownerId: "host-1" },
+    });
+    const update = sinon.stub(prisma.booking, "update").resolves(booking);
+
+    await completeBookingService("booking-1", "host-1");
+
+    expect(
+      update.calledWith({
+        where: { id: "booking-1" },
+        data: { status: "COMPLETED" },
+      }),
+    ).to.equal(true);
+  });
+
+  it("refuses to complete a booking before check-out or unconfirmed", async () => {
+    for (const found of [
+      { status: "CONFIRMED", checkOut: new Date(Date.now() + 86_400_000) },
+      { status: "PENDING", checkOut: new Date(Date.now() - 1000) },
+    ]) {
+      sinon.restore();
+      sinon
+        .stub(prisma.booking, "findFirst")
+        .resolves({ ...found, unit: { ownerId: "host-1" } });
+      const update = sinon.stub(prisma.booking, "update");
+
+      try {
+        await completeBookingService("booking-1", "host-1");
+        expect.fail("completeBookingService should reject");
+      } catch (error) {
+        expect(error).to.have.property("statusCode", 409);
+      }
+      expect(update.called).to.equal(false);
+    }
+  });
+
+  it("sweeps finished confirmed bookings to COMPLETED", async () => {
+    const updateMany = sinon
+      .stub(prisma.booking, "updateMany")
+      .resolves({ count: 2 });
+
+    const count = await completeFinishedBookings({ guestId: "guest-1" });
+
+    const args = updateMany.firstCall.args[0];
+    expect(count).to.equal(2);
+    expect(args.data).to.deep.equal({ status: "COMPLETED" });
+    expect(args.where).to.include({ guestId: "guest-1", status: "CONFIRMED" });
+    expect((args.where as any).checkOut.lte).to.be.instanceOf(Date);
+  });
+
+  it("includes guest names in host bookings", async () => {
+    sinon.stub(prisma.booking, "updateMany").resolves({ count: 0 });
+    const findMany = sinon.stub(prisma.booking, "findMany").resolves([]);
+
+    await getHostBookingsService("host-1");
+
+    expect(findMany.firstCall.args[0].include?.guest).to.deep.equal({
+      select: { id: true, firstName: true, lastName: true },
+    });
+  });
+
+  it("saves the guest count and enforces the unit's maxGuests", async () => {
+    sinon
+      .stub(prisma.unit, "findUnique")
+      .resolves({ ...unit, maxGuests: 3, ownerId: "host-1" });
+    const tx = transaction();
+    useTransaction(tx);
+
+    await createBookingService(
+      "guest-1",
+      "unit-1",
+      new Date("2026-10-01"),
+      new Date("2026-10-02"),
+      3,
+    );
+    expect(tx.booking.create.firstCall.args[0].data).to.include({ guests: 3 });
+
+    for (const guests of [4, 0]) {
+      try {
+        await createBookingService(
+          "guest-1",
+          "unit-1",
+          new Date("2026-10-01"),
+          new Date("2026-10-02"),
+          guests,
+        );
+        expect.fail("createBookingService should reject");
+      } catch (error) {
+        expect(error).to.have.property("statusCode", 400);
+      }
+    }
+  });
+
+  it("stops hosts from booking their own unit", async () => {
+    sinon
+      .stub(prisma.unit, "findUnique")
+      .resolves({ ...unit, maxGuests: 3, ownerId: "host-1" });
+
+    try {
+      await createBookingService(
+        "host-1",
+        "unit-1",
+        new Date("2026-10-01"),
+        new Date("2026-10-02"),
+      );
+      expect.fail("createBookingService should reject");
+    } catch (error) {
+      expect(error).to.have.property("statusCode", 400);
+    }
+  });
 
   it("surfaces transaction failures", async () => {
     sinon.stub(prisma.unit, "findUnique").resolves(unit);

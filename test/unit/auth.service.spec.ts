@@ -4,10 +4,12 @@ import sinon from "sinon";
 import ApiError from "../../src/common/utils/ApiError";
 import {
   authServiceDependencies,
+  becomeHostService,
   forgotPasswordService,
   loginService,
   refreshService,
   registerService,
+  resendVerificationService,
   resetPasswordService,
   verifyEmailService,
 } from "../../src/modules/auth/auth.service";
@@ -105,6 +107,107 @@ describe("auth service", () => {
         "Server Error While Creation Operation",
       );
     }
+  });
+
+  it("resends a verification code to an unverified user", async () => {
+    sinon.stub(authServiceDependencies, "findByEmail").resolves(user as never);
+    sinon
+      .stub(authServiceDependencies, "getOtpSentAt")
+      .resolves(new Date(Date.now() - 61_000));
+    const generateOtp = sinon
+      .stub(authServiceDependencies, "generateOtp")
+      .resolves("654321");
+    const sendMail = sinon.stub(authServiceDependencies, "sendMail");
+
+    const result = await resendVerificationService(user.email);
+
+    expect(generateOtp.calledWith(user.email, "VERIFY_EMAIL")).to.equal(true);
+    expect(
+      sendMail.calledWithMatch({ to: user.email, html: sinon.match("654321") }),
+    ).to.equal(true);
+    expect(result).to.deep.equal({ retryAfterSeconds: 60 });
+  });
+
+  for (const [name, found, sentAgo] of [
+    ["within the cooldown", user, 10_000],
+    ["for a verified user", { ...user, isVerified: true }, 120_000],
+    ["for an unknown email", null, 120_000],
+  ] as const) {
+    it(`does not resend a code ${name}, with the same response`, async () => {
+      sinon
+        .stub(authServiceDependencies, "findByEmail")
+        .resolves(found as never);
+      sinon
+        .stub(authServiceDependencies, "getOtpSentAt")
+        .resolves(new Date(Date.now() - sentAgo));
+      const generateOtp = sinon.stub(authServiceDependencies, "generateOtp");
+      const sendMail = sinon.stub(authServiceDependencies, "sendMail");
+
+      const result = await resendVerificationService(user.email);
+
+      expect(generateOtp.notCalled).to.equal(true);
+      expect(sendMail.notCalled).to.equal(true);
+      expect(result).to.deep.equal({ retryAfterSeconds: 60 });
+    });
+  }
+
+  it("passes a chosen sign-up role through to user creation", async () => {
+    const createUser = sinon
+      .stub(authServiceDependencies, "createUser")
+      .resolves({ ...user, role: "HOST" } as never);
+    sinon.stub(authServiceDependencies, "generateOtp").resolves("123456");
+    sinon.stub(authServiceDependencies, "sendMail");
+
+    await registerService({
+      email: user.email,
+      password: "password123",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      role: "HOST",
+    });
+
+    expect(createUser.firstCall.args[0]).to.include({ role: "HOST" });
+  });
+
+  it("turns a guest into a host and issues tokens with the new role", async () => {
+    sinon.stub(authServiceDependencies, "findById").resolves(user as never);
+    const update = sinon
+      .stub(authServiceDependencies.prisma.user, "update")
+      .resolves({ ...user, role: "HOST" });
+    const signAccessToken = sinon
+      .stub(authServiceDependencies, "signAccessToken")
+      .returns("access");
+    sinon.stub(authServiceDependencies, "signRefreshToken").returns("refresh");
+    sinon.stub(authServiceDependencies, "createRefreshSession").resolves();
+
+    const result = await becomeHostService(user.id);
+
+    expect(
+      update.calledWith({ where: { id: user.id }, data: { role: "HOST" } }),
+    ).to.equal(true);
+    expect(signAccessToken.calledWith({ id: user.id, role: "HOST" })).to.equal(
+      true,
+    );
+    expect(result).to.deep.equal({
+      accessToken: "access",
+      refreshToken: "refresh",
+      user: { ...publicUser, role: "HOST" },
+    });
+  });
+
+  it("does not let an admin become a host", async () => {
+    sinon
+      .stub(authServiceDependencies, "findById")
+      .resolves({ ...user, role: "ADMIN" } as never);
+    const update = sinon.stub(authServiceDependencies.prisma.user, "update");
+
+    try {
+      await becomeHostService(user.id);
+      expect.fail("becomeHostService should reject");
+    } catch (error) {
+      expect(error).to.have.property("statusCode", 400);
+    }
+    expect(update.notCalled).to.equal(true);
   });
 
   it("rejects login for an unknown user", async () => {
